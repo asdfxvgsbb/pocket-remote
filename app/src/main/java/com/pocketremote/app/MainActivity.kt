@@ -39,14 +39,14 @@ class MainActivity : ComponentActivity() {
 private fun Root() {
     val state by RemoteSession.state.collectAsState()
     val context = LocalContext.current
-    var pendingLan by remember { mutableStateOf(false) }
+    var pendingMode by remember { mutableStateOf(RemoteSession.HostMode.CLOUD) }
 
     val projectionLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
         val data = result.data
         if (result.resultCode == Activity.RESULT_OK && data != null) {
-            SharingService.start(context, data, pendingLan)
+            SharingService.start(context, data, pendingMode)
         } else {
             RemoteSession.notifyError("没有获得屏幕录制权限，无法被控")
         }
@@ -68,8 +68,8 @@ private fun Root() {
         if (wanted.isNotEmpty()) permissionLauncher.launch(wanted.toTypedArray())
     }
 
-    val startHost: (Boolean) -> Unit = { lan ->
-        pendingLan = lan
+    val startHost: (RemoteSession.HostMode) -> Unit = { mode ->
+        pendingMode = mode
         val manager = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
         runCatching { projectionLauncher.launch(manager.createScreenCaptureIntent()) }
             .onFailure { RemoteSession.notifyError("无法发起屏幕录制授权") }
