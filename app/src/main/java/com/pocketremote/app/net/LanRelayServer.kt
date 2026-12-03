@@ -60,9 +60,7 @@ class LanRelayServer(private val port: Int = 8686) : NanoWSD(port) {
                 }
 
                 "refresh" -> {
-                    if (host === ws) {
-                        send(ws, codeMessage())
-                    }
+                    if (host === ws) send(ws, codeMessage())
                 }
 
                 "hello" -> {
