@@ -8,6 +8,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -16,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -33,10 +35,15 @@ import org.webrtc.SurfaceViewRenderer
 @Composable
 fun SessionScreen(state: RemoteSession.UiState) {
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-        when (state.phase) {
-            RemoteSession.Phase.WAITING, RemoteSession.Phase.CONNECTING -> WaitingView(state)
-            RemoteSession.Phase.CONNECTED ->
+        when {
+            state.phase == RemoteSession.Phase.CONNECTED ->
                 if (state.isHost) HostConnectedView(state) else GuestView(state)
+
+            state.manual -> ManualView(state)
+
+            state.phase == RemoteSession.Phase.WAITING ||
+                state.phase == RemoteSession.Phase.CONNECTING -> WaitingView(state)
+
             else -> Unit
         }
         if (state.requestPending) ApprovalDialog()
@@ -117,6 +124,103 @@ private fun WaitingView(state: RemoteSession.UiState) {
         }
 
         Spacer(Modifier.height(28.dp))
+        TextButton(onClick = { RemoteSession.stop() }) { Text("取消") }
+    }
+}
+
+@Composable
+private fun ManualView(state: RemoteSession.UiState) {
+    val context = LocalContext.current
+    var answer by remember { mutableStateOf("") }
+    val isHostOffer = state.manualStage == RemoteSession.ManualStage.HOST_OFFER
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(20.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Text(
+            if (isHostOffer) "不用服务器 · 被控端" else "不用服务器 · 控制端",
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onBackground
+        )
+        Text(
+            state.message,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+
+        if (state.manualCode.isBlank()) {
+            Spacer(Modifier.height(20.dp))
+            CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+        } else {
+            Text(
+                if (isHostOffer) "邀请码（整段发给对方）" else "应答码（整段发回给对方）",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 150.dp)
+                        .verticalScroll(rememberScrollState())
+                        .padding(10.dp)
+                ) {
+                    Text(
+                        state.manualCode,
+                        fontSize = 10.sp,
+                        fontFamily = FontFamily.Monospace,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedButton(onClick = {
+                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    cm.setPrimaryClip(ClipData.newPlainText("code", state.manualCode))
+                }) { Text("复制") }
+                OutlinedButton(onClick = {
+                    val send = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_TEXT, state.manualCode)
+                    }
+                    context.startActivity(Intent.createChooser(send, "发送配对码"))
+                }) { Text("发送") }
+            }
+
+            if (isHostOffer) {
+                Spacer(Modifier.height(6.dp))
+                OutlinedTextField(
+                    value = answer,
+                    onValueChange = { answer = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    minLines = 3,
+                    label = { Text("粘贴对方回传的应答码") },
+                    shape = RoundedCornerShape(12.dp)
+                )
+                Button(
+                    onClick = { RemoteSession.submitAnswerCode(answer) },
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = answer.isNotBlank()
+                ) { Text("连接") }
+            } else {
+                Text(
+                    "发给对方后，等对方粘贴并点连接即可。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
         TextButton(onClick = { RemoteSession.stop() }) { Text("取消") }
     }
 }
