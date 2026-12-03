@@ -1,0 +1,55 @@
+package com.pocketremote.app.data
+
+import android.content.Context
+import android.content.SharedPreferences
+
+/**
+ * 本地设置：信令服务器、TURN 中转、画面质量。
+ */
+object Settings {
+
+    private const val FILE = "pocket_remote"
+    private lateinit var sp: SharedPreferences
+
+    /** 局域网模式监听端口（被控端开的热点式信令） */
+    const val LAN_PORT = 8686
+
+    fun init(context: Context) {
+        sp = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+    }
+
+    /** 云端信令服务器，例如 wss://relay.example.com/ws */
+    var relayUrl: String
+        get() = sp.getString("relay", "") ?: ""
+        set(value) {
+            sp.edit().putString("relay", value.trim()).apply()
+        }
+
+    /** TURN 中转，形如 turn:1.2.3.4:3478?transport=udp */
+    var turnUrl: String
+        get() = sp.getString("turn", "") ?: ""
+        set(value) {
+            sp.edit().putString("turn", value.trim()).apply()
+        }
+
+    var turnUser: String
+        get() = sp.getString("turn_user", "") ?: ""
+        set(value) {
+            sp.edit().putString("turn_user", value.trim()).apply()
+        }
+
+    var turnPass: String
+        get() = sp.getString("turn_pass", "") ?: ""
+        set(value) {
+            sp.edit().putString("turn_pass", value).apply()
+        }
+
+    /** 画面质量：0 流畅 / 1 均衡 / 2 清晰 */
+    var quality: Int
+        get() = sp.getInt("quality", 1)
+        set(value) {
+            sp.edit().putInt("quality", value).apply()
+        }
+
+    val hasCloudRelay: Boolean get() = relayUrl.isNotBlank()
+}
