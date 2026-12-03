@@ -13,6 +13,10 @@ android {
         targetSdk = 34
         versionCode = 1
         versionName = "1.0.0"
+
+        // 内置信令服务器地址，来自 gradle.properties 的 relayUrl
+        val defaultRelay = (project.findProperty("relayUrl") as String?) ?: ""
+        buildConfigField("String", "RELAY_URL", "\"$defaultRelay\"")
     }
 
     buildTypes {
@@ -36,6 +40,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     composeOptions {
