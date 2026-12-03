@@ -38,12 +38,14 @@ class SharingService : Service() {
         startForegroundCompat()
 
         val data = intent?.let { IntentCompat.getParcelableExtra(it, EXTRA_DATA, Intent::class.java) }
-        val lan = intent?.getBooleanExtra(EXTRA_LAN, false) ?: false
+        val modeName = intent?.getStringExtra(EXTRA_MODE)
+        val mode = runCatching { RemoteSession.HostMode.valueOf(modeName ?: "") }
+            .getOrDefault(RemoteSession.HostMode.CLOUD)
         if (data == null) {
             stopSelf()
             return START_NOT_STICKY
         }
-        RemoteSession.startHosting(this, data, lan)
+        RemoteSession.startHosting(this, data, mode)
         return START_NOT_STICKY
     }
 
@@ -101,13 +103,13 @@ class SharingService : Service() {
         private const val CHANNEL_ID = "sharing"
         private const val NOTIFICATION_ID = 42
         private const val EXTRA_DATA = "projection_data"
-        private const val EXTRA_LAN = "lan_mode"
+        private const val EXTRA_MODE = "host_mode"
         const val ACTION_STOP = "com.pocketremote.app.STOP_SHARING"
 
-        fun start(context: Context, projectionData: Intent, lan: Boolean) {
+        fun start(context: Context, projectionData: Intent, mode: RemoteSession.HostMode) {
             val intent = Intent(context, SharingService::class.java).apply {
                 putExtra(EXTRA_DATA, projectionData)
-                putExtra(EXTRA_LAN, lan)
+                putExtra(EXTRA_MODE, mode.name)
             }
             ContextCompat.startForegroundService(context, intent)
         }
