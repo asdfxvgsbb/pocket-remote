@@ -105,6 +105,7 @@ class LanRelayServer(private val port: Int = 8686) : NanoWSD(port) {
                 "bye" -> drop(ws)
                 else -> {}
             }
+            Unit
         }
     }
 
