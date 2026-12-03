@@ -1,0 +1,3 @@
+-keep class org.webrtc.** { *; }
+-keep class fi.iki.elonen.** { *; }
+-dontwarn org.webrtc.**
