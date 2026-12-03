@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.media.projection.MediaProjection
 import android.util.Log
 import androidx.core.content.ContextCompat
+import com.pocketremote.app.net.Proto
 import org.json.JSONObject
 import org.webrtc.DataChannel
 import org.webrtc.DefaultVideoDecoderFactory
