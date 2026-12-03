@@ -1,0 +1,16 @@
+{
+  "name": "pocket-remote-relay",
+  "version": "1.0.0",
+  "private": true,
+  "description": "遥控 App 的信令中转（只转发 SDP/ICE，不碰画面）",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}
