@@ -18,10 +18,12 @@ import com.pocketremote.app.rtc.RemoteSession
 import kotlinx.coroutines.delay
 
 @Composable
-fun HomeScreen(state: RemoteSession.UiState, onStartHost: (Boolean) -> Unit) {
+fun HomeScreen(state: RemoteSession.UiState, onStartHost: (RemoteSession.HostMode) -> Unit) {
     val context = LocalContext.current
     var peerInput by remember { mutableStateOf("") }
     var showSettings by remember { mutableStateOf(false) }
+    var showManualJoin by remember { mutableStateOf(false) }
+    var offerCode by remember { mutableStateOf("") }
     var accessOn by remember { mutableStateOf(RemoteControlService.isEnabled(context)) }
 
     LaunchedEffect(Unit) {
@@ -99,6 +101,10 @@ fun HomeScreen(state: RemoteSession.UiState, onStartHost: (Boolean) -> Unit) {
                     modifier = Modifier.fillMaxWidth(),
                     enabled = peerInput.isNotBlank()
                 ) { Text("连接") }
+                TextButton(
+                    onClick = { showManualJoin = true },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("不用服务器 · 我有邀请码") }
             }
         }
 
@@ -117,13 +123,17 @@ fun HomeScreen(state: RemoteSession.UiState, onStartHost: (Boolean) -> Unit) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Button(
-                    onClick = { onStartHost(false) },
+                    onClick = { onStartHost(RemoteSession.HostMode.CLOUD) },
                     modifier = Modifier.fillMaxWidth()
                 ) { Text("开始共享（联网，可跨 WiFi）") }
                 OutlinedButton(
-                    onClick = { onStartHost(true) },
+                    onClick = { onStartHost(RemoteSession.HostMode.LAN) },
                     modifier = Modifier.fillMaxWidth()
                 ) { Text("开始共享（同一 WiFi 直连）") }
+                OutlinedButton(
+                    onClick = { onStartHost(RemoteSession.HostMode.MANUAL) },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("不用服务器（手动配对）") }
 
                 HorizontalDivider(Modifier.padding(vertical = 4.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -173,6 +183,42 @@ fun HomeScreen(state: RemoteSession.UiState, onStartHost: (Boolean) -> Unit) {
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
+
+    if (showManualJoin) {
+        AlertDialog(
+            onDismissRequest = { showManualJoin = false },
+            title = { Text("粘贴邀请码") },
+            text = {
+                Column {
+                    Text(
+                        "让对方在「不用服务器（手动配对）」里生成邀请码，整段复制发给你。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = offerCode,
+                        onValueChange = { offerCode = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        minLines = 3,
+                        label = { Text("邀请码（RM1: 开头）") }
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        RemoteSession.joinManual(context, offerCode)
+                        showManualJoin = false
+                    },
+                    enabled = offerCode.isNotBlank()
+                ) { Text("生成应答码") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showManualJoin = false }) { Text("取消") }
+            }
+        )
+    }
 }
 
 @Composable
@@ -185,6 +231,13 @@ private fun SettingsPanel() {
     var saved by remember { mutableStateOf(false) }
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (Settings.usingBuiltInRelay) {
+            Text(
+                "已内置服务器：${Settings.relayUrl}（一般不用改）",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.primary
+            )
+        }
         OutlinedTextField(
             value = relay,
             onValueChange = { relay = it; saved = false },
