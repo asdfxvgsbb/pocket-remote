@@ -5,6 +5,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.projection.MediaProjection
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import androidx.core.content.ContextCompat
 import com.pocketremote.app.net.Proto
@@ -47,6 +49,9 @@ class WebRtcEngine(
         fun onPeerState(state: String)
         fun onRemoteTrack(track: VideoTrack)
         fun onControl(payload: JSONObject)
+
+        /** 手动配对模式：本地 SDP 已收集完候选，可以拿去给对方了 */
+        fun onManualCode(sdp: String)
     }
 
     private val eglBase: EglBase = EglBase.create()
@@ -63,6 +68,11 @@ class WebRtcEngine(
     private val audioPlayer = AudioPlayer()
     private var isHost = false
     private var disposed = false
+
+    // 手动配对（不走信令服务器）
+    private var manual = false
+    private var pendingEmit: Runnable? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     // ---------------------------------------------------------------- 采集
 
@@ -149,6 +159,9 @@ class WebRtcEngine(
 
     /** 关掉本次 PeerConnection，但保留屏幕采集（可以再被连） */
     fun closePeer() {
+        pendingEmit?.let { mainHandler.removeCallbacks(it) }
+        pendingEmit = null
+        manual = false
         runCatching { audioCapture?.stop() }
         audioCapture = null
         runCatching { ctlChannel?.unregisterObserver() }
@@ -204,6 +217,82 @@ class WebRtcEngine(
         }
     }
 
+    // ---------------------------------------------------------------- 手动配对（无服务器）
+
+    /** 被控端：建好连接并生成 offer，等候选收集完后回调 onManualCode */
+    fun startManualHost(iceServers: List<PeerConnection.IceServer>): Boolean {
+        val factory = this.factory ?: return false
+        val track = videoTrack ?: return false
+        isHost = true
+        closePeer()
+        manual = true
+
+        val pc = factory.createPeerConnection(buildConfig(iceServers), observer) ?: return false
+        peerConnection = pc
+        pc.addTrack(track, listOf("screen"))
+        pc.createDataChannel("ctl", DataChannel.Init())?.let { setupChannel(it, audio = false) }
+        pc.createDataChannel(
+            "audio",
+            DataChannel.Init().apply { ordered = false; maxRetransmits = 0 }
+        )?.let { setupChannel(it, audio = true) }
+
+        createOffer(pc)
+        scheduleManualEmit(pc)
+        return true
+    }
+
+    /** 控制端：拿对方的 offer 建应答，等候选收集完后回调 onManualCode */
+    fun startManualGuest(offerSdp: String, iceServers: List<PeerConnection.IceServer>): Boolean {
+        val factory = this.factory ?: return false
+        isHost = false
+        closePeer()
+        manual = true
+
+        val pc = factory.createPeerConnection(buildConfig(iceServers), observer) ?: return false
+        peerConnection = pc
+        pc.addTransceiver(
+            MediaStreamTrack.MediaType.MEDIA_TYPE_VIDEO,
+            RtpTransceiver.RtpTransceiverInit(RtpTransceiver.RtpTransceiverDirection.RECV_ONLY)
+        )
+        setRemote(pc, SessionDescription(SessionDescription.Type.OFFER, offerSdp))
+        pc.createAnswer(object : SdpObserver {
+            override fun onCreateSuccess(desc: SessionDescription) {
+                pc.setLocalDescription(SimpleSdpObserver(), desc)
+                scheduleManualEmit(pc)
+            }
+
+            override fun onSetSuccess() {}
+            override fun onCreateFailure(error: String?) {
+                Log.w(TAG, "manual createAnswer failed: $error")
+            }
+
+            override fun onSetFailure(error: String?) {}
+        }, answerConstraints())
+        return true
+    }
+
+    fun applyRemoteAnswer(answerSdp: String) {
+        val pc = peerConnection ?: return
+        setRemote(pc, SessionDescription(SessionDescription.Type.ANSWER, answerSdp))
+    }
+
+    private fun scheduleManualEmit(pc: PeerConnection) {
+        val emit = Runnable {
+            pendingEmit = null
+            val sdp = pc.localDescription?.description ?: return@Runnable
+            listener.onManualCode(sdp)
+        }
+        pendingEmit = emit
+        mainHandler.postDelayed(emit, ICE_TIMEOUT_MS)
+    }
+
+    private fun emitManualNow() {
+        pendingEmit?.let { mainHandler.removeCallbacks(it) }
+        pendingEmit = null
+        val sdp = peerConnection?.localDescription?.description ?: return
+        listener.onManualCode(sdp)
+    }
+
     // ---------------------------------------------------------------- 数据
 
     fun sendControl(payload: JSONObject) {
@@ -251,7 +340,9 @@ class WebRtcEngine(
         }
 
         override fun onIceConnectionReceivingChange(receiving: Boolean) {}
-        override fun onIceGatheringChange(state: PeerConnection.IceGatheringState?) {}
+        override fun onIceGatheringChange(state: PeerConnection.IceGatheringState?) {
+            if (manual && state == PeerConnection.IceGatheringState.COMPLETE) emitManualNow()
+        }
         override fun onAddStream(stream: org.webrtc.MediaStream?) {}
         override fun onRemoveStream(stream: org.webrtc.MediaStream?) {}
         override fun onDataChannel(channel: DataChannel) {
@@ -401,5 +492,8 @@ class WebRtcEngine(
 
     private companion object {
         const val TAG = "WebRtcEngine"
+
+        /** 候选收集最长等这么久，超时就把已有的 SDP 先给出去 */
+        const val ICE_TIMEOUT_MS = 8000L
     }
 }
