@@ -1,0 +1,9 @@
+services:
+  relay:
+    build: ./server
+    container_name: pocket-remote-relay
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    environment:
+      PORT: 8080
