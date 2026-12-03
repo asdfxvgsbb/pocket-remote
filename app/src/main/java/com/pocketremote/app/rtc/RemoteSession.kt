@@ -32,6 +32,12 @@ object RemoteSession {
 
     enum class Phase { IDLE, CONNECTING, WAITING, CONNECTED, ERROR }
 
+    /** 被控端的三种起法 */
+    enum class HostMode { CLOUD, LAN, MANUAL }
+
+    /** 手动配对（无服务器）走到哪一步 */
+    enum class ManualStage { NONE, HOST_OFFER, GUEST_ANSWER }
+
     data class UiState(
         val phase: Phase = Phase.IDLE,
         val isHost: Boolean = false,
@@ -41,6 +47,9 @@ object RemoteSession {
         val videoReady: Boolean = false,
         val requestPending: Boolean = false,
         val muted: Boolean = false,
+        val manual: Boolean = false,
+        val manualStage: ManualStage = ManualStage.NONE,
+        val manualCode: String = "",
     )
 
     private const val TAG = "RemoteSession"
@@ -65,10 +74,16 @@ object RemoteSession {
 
     // ---------------------------------------------------------------- 被控端
 
-    fun startHosting(context: Context, projectionData: Intent, lan: Boolean) {
+    fun startHosting(context: Context, projectionData: Intent, mode: HostMode) {
         teardown(stopService = false)
         appContext = context.applicationContext
-        _state.value = UiState(phase = Phase.CONNECTING, isHost = true, message = "正在准备…")
+        _state.value = UiState(
+            phase = Phase.CONNECTING,
+            isHost = true,
+            manual = mode == HostMode.MANUAL,
+            manualStage = if (mode == HostMode.MANUAL) ManualStage.HOST_OFFER else ManualStage.NONE,
+            message = if (mode == HostMode.MANUAL) "正在生成邀请码…" else "正在准备…"
+        )
 
         val newEngine = WebRtcEngine(context, listener)
         if (!newEngine.startCapture(projectionData, Settings.quality)) {
@@ -78,23 +93,31 @@ object RemoteSession {
         }
         engine = newEngine
 
-        val url = if (lan) {
-            val server = LanRelayServer(Settings.LAN_PORT)
-            if (!server.startServer()) {
-                fail("端口 ${Settings.LAN_PORT} 被占用，局域网模式不可用")
-                return
+        when (mode) {
+            HostMode.MANUAL -> {
+                if (!newEngine.startManualHost(iceServers())) fail("无法创建连接")
             }
-            lanServer = server
-            val ip = NetUtils.localIpv4() ?: "127.0.0.1"
-            _state.update { it.copy(lanAddress = "$ip:${Settings.LAN_PORT}") }
-            "ws://127.0.0.1:${Settings.LAN_PORT}"
-        } else {
-            Settings.relayUrl.ifBlank {
-                fail("还没配置信令服务器地址，请到设置里填写")
-                return
+
+            HostMode.LAN -> {
+                val server = LanRelayServer(Settings.LAN_PORT)
+                if (!server.startServer()) {
+                    fail("端口 ${Settings.LAN_PORT} 被占用，局域网模式不可用")
+                    return
+                }
+                lanServer = server
+                val ip = NetUtils.localIpv4() ?: "127.0.0.1"
+                _state.update { it.copy(lanAddress = "$ip:${Settings.LAN_PORT}") }
+                openSignaling("ws://127.0.0.1:${Settings.LAN_PORT}", host = true, guestCode = "")
+            }
+
+            HostMode.CLOUD -> {
+                val url = Settings.relayUrl.ifBlank {
+                    fail("还没配置信令服务器地址，请到设置里填写")
+                    return
+                }
+                openSignaling(url, host = true, guestCode = "")
             }
         }
-        openSignaling(url, host = true, guestCode = "")
     }
 
     /** 被控端点了「允许 / 拒绝」 */
@@ -133,6 +156,45 @@ object RemoteSession {
             message = "正在连接…"
         )
         openSignaling(url, host = false, guestCode = if (lan) LanRelayServer.LAN_CODE else input)
+    }
+
+    /** 控制端：拿对方的邀请码生成应答码 */
+    fun joinManual(context: Context, offerCode: String) {
+        teardown()
+        appContext = context.applicationContext
+        val sdp = PairCode.decode(offerCode)
+        if (sdp == null) {
+            fail("邀请码无效或已损坏，请让对方重新生成")
+            return
+        }
+        _state.value = UiState(
+            phase = Phase.CONNECTING,
+            isHost = false,
+            manual = true,
+            manualStage = ManualStage.GUEST_ANSWER,
+            message = "正在生成应答码…"
+        )
+        val newEngine = WebRtcEngine(context, listener)
+        engine = newEngine
+        if (!newEngine.startManualGuest(sdp, iceServers())) {
+            fail("邀请码无法使用")
+        }
+    }
+
+    /** 被控端：粘贴对方回传的应答码 */
+    fun submitAnswerCode(code: String) {
+        val sdp = PairCode.decode(code)
+        if (sdp == null) {
+            _state.update { it.copy(message = "应答码无效，请让对方重新复制") }
+            return
+        }
+        val current = engine
+        if (current == null) {
+            _state.update { it.copy(message = "会话已结束，请重新开始") }
+            return
+        }
+        current.applyRemoteAnswer(sdp)
+        _state.update { it.copy(message = "正在建立连接…") }
     }
 
     // ---------------------------------------------------------------- 通用
@@ -197,6 +259,23 @@ object RemoteSession {
         override fun onControl(payload: JSONObject) {
             // 被控端：交给无障碍服务执行
             RemoteControlService.instance?.handle(payload)
+        }
+
+        override fun onManualCode(sdp: String) {
+            val code = PairCode.encode(sdp)
+            main.post {
+                _state.update {
+                    it.copy(
+                        manualCode = code,
+                        phase = Phase.WAITING,
+                        message = if (it.manualStage == ManualStage.HOST_OFFER) {
+                            "把邀请码发给对方"
+                        } else {
+                            "把应答码发回给对方"
+                        }
+                    )
+                }
+            }
         }
     }
 
