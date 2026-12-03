@@ -2,6 +2,7 @@ package com.pocketremote.app.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.pocketremote.app.BuildConfig
 
 /**
  * 本地设置：信令服务器、TURN 中转、画面质量。
@@ -18,12 +19,19 @@ object Settings {
         sp = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
     }
 
-    /** 云端信令服务器，例如 wss://relay.example.com/ws */
+    /**
+     * 云端信令服务器。
+     * 用户在设置里填过就用用户的；没填过就用编译时内置的（gradle.properties 的 relayUrl）。
+     */
     var relayUrl: String
-        get() = sp.getString("relay", "") ?: ""
+        get() = sp.getString("relay", "").takeIf { !it.isNullOrBlank() } ?: BuildConfig.RELAY_URL
         set(value) {
             sp.edit().putString("relay", value.trim()).apply()
         }
+
+    /** 当前用的是不是内置默认地址（用来在界面上提示"不用填"） */
+    val usingBuiltInRelay: Boolean
+        get() = sp.getString("relay", "").isNullOrBlank() && BuildConfig.RELAY_URL.isNotBlank()
 
     /** TURN 中转，形如 turn:1.2.3.4:3478?transport=udp */
     var turnUrl: String
